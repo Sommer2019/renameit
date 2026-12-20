@@ -37,9 +37,11 @@ Filter files (`.rit`) are compatible with the original version; examples are
 in `filters/`.
 
 Features: search and replace with plain text, wildcards or regular
-expressions, macros (`$(FileName)`, `$(FileExt)`, ID3 tags...), number
-series, case changes, renaming of any part of the path (moving files between
-folders, renaming folder trees), detection of conflicts and invalid names
+expressions, macros (`$(FileName)`, `$(FileExt)`, `$(ModDate)`, `$(ModTime)`,
+ID3 tags...), number series, case changes, automatic numbering of duplicate
+names (`name (2)`, `name (3)`...), renaming of any part of the path (moving files between
+folders, renaming folder trees), the last used filters restored at start,
+detection of conflicts and invalid names
 before renaming, cycles (`A->B, B->A`), and roll back if a renaming fails.
 
 License

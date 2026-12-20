@@ -36,6 +36,8 @@ pub struct App {
     dirty: bool,
     recursive: bool,
     dialog: Dialog,
+    /// The filters as last saved in `rit::last_used_path()`.
+    saved_filters: String,
 }
 
 impl App {
@@ -52,6 +54,7 @@ impl App {
             dirty: true,
             recursive: true,
             dialog: Dialog::None,
+            saved_filters: String::new(),
         };
         app.show_not_added(messages);
         app
@@ -136,6 +139,10 @@ impl App {
             (&self.files.files, &self.file_checked)
         };
         let part_of = |p: &str| FilteredPath::new(&PathInfo::new(p), flags).filtered().to_string();
+        let new_part_of = |before: &str, after: &str| {
+            let fp = FilteredPath::new(&PathInfo::new(before), flags);
+            fp.renamed_part(after).map(str::to_string).unwrap_or_else(|| part_of(after))
+        };
         self.rows = paths
             .iter()
             .zip(checked)
@@ -144,7 +151,7 @@ impl App {
                 match by_before.get(p.as_str()).filter(|_| c) {
                     Some(&i) => Row {
                         before,
-                        after: part_of(&list.ops[i].after),
+                        after: new_part_of(p, &list.ops[i].after),
                         changed: true,
                         problem: list.problems[i].clone(),
                     },
@@ -174,7 +181,7 @@ impl App {
                 let renames: Vec<(String, String)> = list.ops.iter().map(|o| (o.before.clone(), o.after.clone())).collect();
                 self.files.apply_renames(&renames);
                 self.dirty = true;
-                Dialog::Message("Rename-It!".into(), format!("Done: {} renamed.", list.len()))
+                Dialog::Message("Rename-It!".into(), report.summary(&list))
             }
             Some((action, e)) => {
                 let mut msg = format!("Failed to {action}:\n{e}\n\n");
@@ -190,6 +197,20 @@ impl App {
                 Dialog::Message("Renaming failed".into(), msg)
             }
         };
+    }
+
+    /// Remember the filters for the next start (when they changed).
+    fn save_last_used(&mut self) {
+        let text = renameit::rit::to_string(&self.filters);
+        if text == self.saved_filters {
+            return;
+        }
+        if let Some(path) = renameit::rit::last_used_path() {
+            let _ = path.parent().map(std::fs::create_dir_all);
+            if std::fs::write(&path, &text).is_ok() {
+                self.saved_filters = text;
+            }
+        }
     }
 
     fn load_filters(&mut self) {
@@ -291,6 +312,13 @@ impl App {
             }
         });
         if *flags != before {
+            self.dirty = true;
+        }
+        if ui
+            .checkbox(&mut self.filters.number_duplicates, "Number duplicates: name (2), name (3)...")
+            .on_hover_text("When a new name is already taken, add a number instead of reporting a conflict.")
+            .changed()
+        {
             self.dirty = true;
         }
         ui.label(
@@ -528,6 +556,8 @@ $(FilteredName)     The renamed part before this filter
 $(ID3Track) $(ID3Artist) $(ID3Title) $(ID3Album)
 $(ID3Year) $(ID3Comment) $(ID3Genre)
                     MP3 tags (check \"Use ID3 tag\")
+$(ModDate)          Last modification date (2026-12-20)
+$(ModTime)          Last modification time (14-05-09)
 
 Number series (check \"Number series\"): %d, %03d, %+d...
 RegExp replacement: \\0 to \\9 are the captured groups.
@@ -610,6 +640,7 @@ impl eframe::App for App {
         }
         if self.dirty {
             self.refresh();
+            self.save_last_used();
         }
 
         egui::Panel::top("menu").show(ui, |ui| self.menu(ui));
