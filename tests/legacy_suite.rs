@@ -49,12 +49,33 @@ fn snapshot(root: &Path) -> BTreeMap<String, Option<Vec<u8>>> {
     out
 }
 
+/// Restore the hidden/system/read-only attributes of the "before" files.
+#[cfg(windows)]
+fn restore_attributes(archive: &Path, work: &Path) {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::SetFileAttributesW;
+    let a = sevenz_rust::Archive::open(archive).unwrap();
+    for f in &a.files {
+        let attributes = f.windows_attributes & 0xFFFF;
+        if f.has_windows_attributes && attributes & 0x7 != 0 && f.name.contains("/before/") {
+            let path: Vec<u16> = work.join(&f.name).as_os_str().encode_wide().chain(Some(0)).collect();
+            // Keep it writable to be able to clean up.
+            unsafe { SetFileAttributesW(path.as_ptr(), attributes & !0x1) };
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn restore_attributes(_archive: &Path, _work: &Path) {}
+
 fn run_case(name: &str) {
     let archive = suite_dir().join(format!("{name}.7z"));
-    let work = std::env::temp_dir().join(format!("renameit-legacy-{}-{}", name.replace(' ', "_"), std::process::id()));
+    // No '_' in the path: the "Full-Path Macros" filter replaces '_' by '\'.
+    let work = std::env::temp_dir().join(format!("renameit-legacy-{}-{}", name.replace([' ', '_'], "-"), std::process::id()));
     let _ = fs::remove_dir_all(&work);
     fs::create_dir_all(&work).unwrap();
     sevenz_rust::decompress_file(&archive, &work).unwrap_or_else(|e| panic!("cannot extract {name}: {e}"));
+    restore_attributes(&archive, &work);
 
     let case = work.join(name);
     let generated = case.join("after.generated");
@@ -62,6 +83,8 @@ fn run_case(name: &str) {
 
     let args = Args {
         execute: true,
+        // Like accepting the warnings in the report (ex: paths over 260 characters).
+        allow_warnings: true,
         filter_file: Some(case.join("filter.rit")),
         paths: vec![PathArg { path: generated.to_string_lossy().to_string(), recursive: true, all_files: true }],
         ..Default::default()

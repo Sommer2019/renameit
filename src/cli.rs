@@ -16,7 +16,8 @@ Usage:
   path          A file, a folder or a wildcard pattern (ex: C:\\Music\\*.mp3).
                 For a folder, the files it contains are added.
   /R            (after a path) Also add the sub-folders, recursively.
-  /A            (after a path) Also add system files.
+  /A            (after a path) Accepted for compatibility (system files and
+                folders are never renamed).
   /F file.rit   Load the filters from that file.
   /X            Rename from the command-line without showing the window.
   /W            With /X: rename even when warnings are reported.
@@ -71,10 +72,8 @@ pub fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Args, Strin
 pub fn collect(args: &Args) -> FileList {
     let mut files = FileList::new();
     for p in &args.paths {
-        files.all_files = p.all_files;
         files.add_path(&p.path, p.recursive);
     }
-    files.all_files = false;
     files
 }
 

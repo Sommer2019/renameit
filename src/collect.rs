@@ -11,8 +11,6 @@ pub struct FileList {
     pub dirs: Vec<String>,
     /// Paths that could not be added, with the reason.
     pub not_added: Vec<(String, String)>,
-    /// Also add hidden/system files (`/A`).
-    pub all_files: bool,
     seen_files: HashSet<String>,
     seen_dirs: HashSet<String>,
 }
@@ -23,7 +21,7 @@ impl FileList {
     }
 
     pub fn clear(&mut self) {
-        *self = FileList { all_files: self.all_files, ..Default::default() };
+        *self = FileList::default();
     }
 
     pub fn is_empty(&self) -> bool {
@@ -61,8 +59,8 @@ impl FileList {
             self.not_added.push((full, "Already in the list.".into()));
             return false;
         }
-        if !self.all_files && is_system(path) {
-            self.not_added.push((full, "System files are not renamed (use /A).".into()));
+        if is_system(path) {
+            self.not_added.push((full, "System files are not renamed.".into()));
             return false;
         }
         self.files.push(full);
@@ -75,8 +73,8 @@ impl FileList {
         if !self.seen_dirs.insert(fs_key(&full)) {
             return false;
         }
-        if !self.all_files && is_system(path) {
-            self.not_added.push((full, "System folders are not renamed (use /A).".into()));
+        if is_system(path) {
+            self.not_added.push((full, "System folders are not renamed.".into()));
             return false;
         }
         self.dirs.push(full);

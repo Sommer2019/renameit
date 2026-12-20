@@ -288,7 +288,10 @@ impl RenamingList {
             renames.push((temp, ops[x].after.clone()));
         }
 
-        let mut steps = Vec::new();
+        let mut steps: Vec<Step> = directory_case_renames(ops)
+            .into_iter()
+            .map(|(from, to)| Step::Rename(from, to))
+            .collect();
         for (from, to) in renames {
             steps.push(Step::EnsureDir(PathInfo::new(&to).directory().to_string()));
             steps.push(Step::Rename(from, to));
@@ -375,6 +378,51 @@ fn propagate_parent_renames(ops: &mut [Operation]) {
         }
         done.push((format!("{}{SEP}", fs_key(&ops[i].before)), format!("{}{SEP}", ops[i].after)));
     }
+}
+
+/// On case-insensitive file systems, moving `A\x` to `a\x` doesn't change the
+/// case of the existing folder `A`: rename the folders whose case was changed
+/// by the filters (parents first). When operations disagree, the case of the
+/// shortest path prevails.
+fn directory_case_renames(ops: &[Operation]) -> Vec<(String, String)> {
+    if !cfg!(any(windows, target_os = "macos")) {
+        return Vec::new();
+    }
+    let mut order: Vec<&Operation> = ops.iter().collect();
+    order.sort_by_key(|o| PathInfo::new(&o.after).directory().len());
+
+    let mut seen = HashSet::new();
+    let mut wanted: Vec<String> = Vec::new();
+    for o in order {
+        let after = PathInfo::new(&o.after);
+        let mut prefix = after.root().to_string();
+        for d in after.directories() {
+            prefix.push_str(d);
+            // Only the folders whose case was changed by the filters.
+            let changed = !o.before.starts_with(&format!("{prefix}{SEP}"))
+                && fs_key(&o.before).starts_with(&fs_key(&format!("{prefix}{SEP}")));
+            if changed && seen.insert(fs_key(&prefix)) {
+                wanted.push(prefix.clone());
+            }
+            prefix.push(SEP);
+        }
+    }
+    wanted.sort_by_key(|w| w.len());
+
+    let mut out = Vec::new();
+    for w in wanted {
+        let info = PathInfo::new(&w);
+        let (parent, name) = (info.directory(), info.file_name());
+        let Ok(entries) = std::fs::read_dir(long_path(parent)) else { continue };
+        let actual = entries
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .find(|n| n.to_lowercase() == name.to_lowercase());
+        if let Some(actual) = actual.filter(|a| a != name) {
+            out.push((format!("{parent}{actual}"), w));
+        }
+    }
+    out
 }
 
 /// Parent folders that may become empty after renaming, deepest first.
