@@ -119,8 +119,9 @@ impl FileList {
     }
 }
 
+/// Whether a file or folder has the Windows "system" attribute.
 #[cfg(windows)]
-fn is_system(path: &Path) -> bool {
+pub fn is_system(path: &Path) -> bool {
     use std::os::windows::fs::MetadataExt;
     const FILE_ATTRIBUTE_SYSTEM: u32 = 0x4;
     std::fs::symlink_metadata(path)
@@ -128,8 +129,9 @@ fn is_system(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
+/// Whether a file or folder has the Windows "system" attribute.
 #[cfg(not(windows))]
-fn is_system(_path: &Path) -> bool {
+pub fn is_system(_path: &Path) -> bool {
     false
 }
 

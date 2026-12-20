@@ -9,7 +9,7 @@
 //! * When a step fails, everything done so far is rolled back.
 
 use crate::path::{fs_key, PathInfo, SEP};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -233,8 +233,9 @@ impl RenamingList {
     }
 
     fn plan_files(&self) -> Vec<Step> {
-        let n = self.ops.len();
-        let ops = &self.ops;
+        let (folder_moves, moved_ops) = folder_moves(&self.ops);
+        let ops = &moved_ops;
+        let n = ops.len();
         let after_index: HashMap<String, usize> =
             ops.iter().enumerate().map(|(i, o)| (fs_key(&o.after), i)).collect();
         let all_afters: HashSet<String> = after_index.keys().cloned().collect();
@@ -288,15 +289,19 @@ impl RenamingList {
             renames.push((temp, ops[x].after.clone()));
         }
 
-        let mut steps: Vec<Step> = directory_case_renames(ops)
+        let mut steps: Vec<Step> = directory_case_renames(&self.ops)
             .into_iter()
             .map(|(from, to)| Step::Rename(from, to))
             .collect();
+        for (from, to) in folder_moves {
+            steps.push(Step::EnsureDir(PathInfo::new(&to).directory().to_string()));
+            steps.push(Step::Rename(from, to));
+        }
         for (from, to) in renames {
             steps.push(Step::EnsureDir(PathInfo::new(&to).directory().to_string()));
             steps.push(Step::Rename(from, to));
         }
-        steps.extend(emptied_dirs(ops).into_iter().map(Step::RemoveDirIfEmpty));
+        steps.extend(emptied_dirs(&self.ops).into_iter().map(Step::RemoveDirIfEmpty));
         steps
     }
 
@@ -380,6 +385,85 @@ fn propagate_parent_renames(ops: &mut [Operation]) {
     }
 }
 
+/// Replace the first `prefix_chars` characters of `path` by `new_prefix`.
+fn replace_prefix(path: &str, prefix_chars: usize, new_prefix: &str) -> String {
+    let cut = path.char_indices().nth(prefix_chars).map(|(p, _)| p).unwrap_or(path.len());
+    format!("{new_prefix}{}", &path[cut..])
+}
+
+/// When all the files of a folder are moved into the same new folder
+/// (`D\x -> E\x` for every file of `D`, and `E` doesn't exist), the folder
+/// itself is moved, with its sub-folders and attributes.
+///
+/// Returns the folder moves (parents first) and the operations with their
+/// "before" paths updated as they will be after the folder moves (operations
+/// that have nothing left to do are removed).
+fn folder_moves(ops: &[Operation]) -> (Vec<(String, String)>, Vec<Operation>) {
+    let mut ops = ops.to_vec();
+    let original: Vec<String> = ops.iter().map(|o| o.before.clone()).collect();
+
+    // Operations grouped by their original folder, parents first.
+    let mut groups: BTreeMap<(usize, String), Vec<usize>> = BTreeMap::new();
+    for (i, b) in original.iter().enumerate() {
+        let dir = PathInfo::new(b).directory().to_string();
+        groups.entry((dir.len(), fs_key(&dir))).or_default().push(i);
+    }
+
+    let mut moves = Vec::new();
+    let mut created: HashSet<String> = HashSet::new();
+    for idx in groups.into_values() {
+        let dir_of = |p: &str| PathInfo::new(p).directory().trim_end_matches(SEP).to_string();
+        let current = dir_of(&ops[idx[0]].before);
+        let target = dir_of(&ops[idx[0]].after);
+        let (cur_key, target_key) = (fs_key(&current), fs_key(&target));
+
+        // All the operations of the folder go to the same other folder.
+        if cur_key == target_key || idx.iter().any(|&i| fs_key(&dir_of(&ops[i].after)) != target_key) {
+            continue;
+        }
+        // Not a root, not into itself, not into one of its parents.
+        if PathInfo::new(&current).file_name().is_empty()
+            || PathInfo::new(&target).file_name().is_empty()
+            || target_key.starts_with(&format!("{cur_key}{SEP}"))
+            || cur_key.starts_with(&format!("{target_key}{SEP}"))
+        {
+            continue;
+        }
+        // The new folder doesn't exist yet.
+        if path_exists(&target) || created.contains(&target_key) {
+            continue;
+        }
+        // Every file of the folder is moved.
+        let original_dir = PathInfo::new(&original[idx[0]]).directory().to_string();
+        let moved: HashSet<String> = idx.iter().map(|&i| fs_key(&original[i])).collect();
+        let Ok(entries) = std::fs::read_dir(long_path(&original_dir)) else { continue };
+        let all_moved = entries
+            .flatten()
+            .filter(|e| !e.file_type().map(|t| t.is_dir()).unwrap_or(true))
+            .all(|e| moved.contains(&fs_key(&format!("{original_dir}{}", e.file_name().to_string_lossy()))));
+        if !all_moved {
+            continue;
+        }
+
+        // Move the folder, and update the paths of everything inside it
+        // (what was going to stay inside it follows it).
+        let prefix = format!("{cur_key}{SEP}");
+        let prefix_chars = current.chars().count() + 1;
+        for o in ops.iter_mut() {
+            if fs_key(&o.before).starts_with(&prefix) {
+                o.before = replace_prefix(&o.before, prefix_chars, &format!("{target}{SEP}"));
+            }
+            if fs_key(&o.after).starts_with(&prefix) {
+                o.after = replace_prefix(&o.after, prefix_chars, &format!("{target}{SEP}"));
+            }
+        }
+        created.insert(target_key);
+        moves.push((current, target));
+    }
+    ops.retain(|o| o.before != o.after);
+    (moves, ops)
+}
+
 /// On case-insensitive file systems, moving `A\x` to `a\x` doesn't change the
 /// case of the existing folder `A`: rename the folders whose case was changed
 /// by the filters (parents first). When operations disagree, the case of the
@@ -419,7 +503,11 @@ fn directory_case_renames(ops: &[Operation]) -> Vec<(String, String)> {
             .map(|e| e.file_name().to_string_lossy().to_string())
             .find(|n| n.to_lowercase() == name.to_lowercase());
         if let Some(actual) = actual.filter(|a| a != name) {
-            out.push((format!("{parent}{actual}"), w));
+            let current = format!("{parent}{actual}");
+            // Like the original, system folders are never renamed.
+            if !crate::collect::is_system(std::path::Path::new(&long_path(&current))) {
+                out.push((current, w));
+            }
         }
     }
     out
@@ -655,6 +743,11 @@ fn check_name(name: &str, without_ext: &str, is_file: bool) -> Option<(ProblemCo
             },
         ));
     }
+    // File systems limit a name to 255 UTF-16 units (Windows) or bytes (Unix).
+    let units = if cfg!(windows) { name.encode_utf16().count() } else { name.len() };
+    if units > 255 {
+        return Some((invalid, "Invalid name: The name is too long (exceeds 255 characters)."));
+    }
     if name.chars().count() > 120 {
         return Some((risky, if is_file { "Risky file name: The name is too long (exceeds 120 characters)." } else { "Risky folder name: The name is too long (exceeds 120 characters)." }));
     }
@@ -736,6 +829,43 @@ mod tests {
         assert!(!r.success());
         assert!(d.join("a").exists());
         assert!(!d.join("sub").exists());
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn name_length_limits() {
+        let long = "a".repeat(256);
+        assert_eq!(check_name(&long, &long, true).map(|p| p.0), Some(ProblemCode::InvalidFileName));
+        let risky = "a".repeat(200);
+        assert_eq!(check_name(&risky, &risky, true).map(|p| p.0), Some(ProblemCode::RiskyFileName));
+    }
+
+    #[test]
+    fn folder_moved_with_its_files() {
+        let d = temp_dir("move");
+        fs::create_dir_all(d.join("A").join("Sub")).unwrap();
+        fs::write(d.join("A").join("f"), "").unwrap();
+        fs::write(d.join("A").join("Sub").join("g"), "").unwrap();
+        fs::create_dir_all(d.join("A").join("Sub2")).unwrap();
+        fs::write(d.join("A").join("Sub2").join("h"), "").unwrap();
+        fs::create_dir_all(d.join("B")).unwrap();
+        fs::write(d.join("B").join("f"), "").unwrap();
+        fs::write(d.join("B").join("keep"), "").unwrap();
+        // All the files of A go to A2 (new): A is moved with Sub.
+        // Not all the files of B go to B2: only B\f is moved.
+        // A\Sub2 is renamed A\Sub3 "in place": it follows A to A2.
+        let before = vec![s(&d.join("A").join("f")), s(&d.join("B").join("f")), s(&d.join("A").join("Sub2").join("h"))];
+        let after = vec![s(&d.join("A2").join("f")), s(&d.join("B2").join("f")), s(&d.join("A").join("Sub3").join("h"))];
+        let mut list = RenamingList::new(&before, &after, false);
+        assert!(list.check(), "{:?}", list.problems);
+        let r = list.perform(&mut |_, _| {});
+        assert!(r.success(), "{:?}", r.failure);
+        assert!(d.join("A2").join("f").exists());
+        assert!(d.join("A2").join("Sub").join("g").exists());
+        assert!(d.join("A2").join("Sub3").join("h").exists());
+        assert!(!d.join("A").exists());
+        assert!(d.join("B2").join("f").exists());
+        assert!(d.join("B").join("keep").exists());
         fs::remove_dir_all(d).unwrap();
     }
 
