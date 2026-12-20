@@ -10,9 +10,17 @@ https://github.com/wernight/renameit.
 Download
 --------
 
-Download `RenameIt.exe` (Windows) or `RenameIt` (Linux) from the
-[Actions](../../actions) artifacts, or from the Releases for tagged versions
-(`v*` tags are built and attached automatically).
+Download from the Releases (or the [Actions](../../actions) artifacts):
+
+- `RenameIt-windows-x64-setup.exe`: installer for Windows (Start menu, optional
+  desktop icon and "Rename with Rename-It!" in the Explorer context menu; no
+  admin rights needed).
+- `RenameIt-windows-x64.zip`: portable Windows version (`RenameIt.exe`).
+- `RenameIt-linux-x64.tar.gz`: Linux version.
+
+`v*` tags are built and attached to their release automatically. The Windows
+binaries aren't signed yet: SmartScreen may ask to confirm ("More info", then
+"Run anyway").
 
 Build it yourself with [Rust](https://rustup.rs):
 
