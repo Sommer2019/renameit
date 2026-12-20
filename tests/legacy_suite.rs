@@ -49,7 +49,8 @@ fn snapshot(root: &Path) -> BTreeMap<String, Option<Vec<u8>>> {
     out
 }
 
-/// Restore the hidden/system/read-only attributes of the "before" files.
+/// Restore the hidden/system/read-only attributes of the "before" files
+/// on their copy in "after.generated" (`fs::copy` doesn't copy folder attributes).
 #[cfg(windows)]
 fn restore_attributes(archive: &Path, work: &Path) {
     use std::os::windows::ffi::OsStrExt;
@@ -58,7 +59,9 @@ fn restore_attributes(archive: &Path, work: &Path) {
     for f in &a.files {
         let attributes = f.windows_attributes & 0xFFFF;
         if f.has_windows_attributes && attributes & 0x7 != 0 && f.name.contains("/before/") {
-            let path: Vec<u16> = work.join(&f.name).as_os_str().encode_wide().chain(Some(0)).collect();
+            // The copy (after.generated) is the one being renamed.
+            let name = f.name.replacen("/before/", "/after.generated/", 1);
+            let path: Vec<u16> = work.join(name).as_os_str().encode_wide().chain(Some(0)).collect();
             // Keep it writable to be able to clean up.
             unsafe { SetFileAttributesW(path.as_ptr(), attributes & !0x1) };
         }
@@ -80,11 +83,11 @@ fn run_case_with(name: &str, fix_ref: fn(&str) -> String) {
     let _ = fs::remove_dir_all(&work);
     fs::create_dir_all(&work).unwrap();
     sevenz_rust::decompress_file(&archive, &work).unwrap_or_else(|e| panic!("cannot extract {name}: {e}"));
-    restore_attributes(&archive, &work);
 
     let case = work.join(name);
     let generated = case.join("after.generated");
     copy_tree(&case.join("before"), &generated);
+    restore_attributes(&archive, &work);
 
     let args = Args {
         execute: true,
