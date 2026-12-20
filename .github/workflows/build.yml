@@ -2,7 +2,7 @@ name: Build
 
 on:
   push:
-    branches: ["**"]
+    branches: [master]
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
@@ -49,13 +49,17 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Build release
         run: cargo build --release --locked
+      - name: Third-party licenses
+        run: |
+          cargo install cargo-about --locked --features cli
+          cargo about generate about.hbs -o THIRD-PARTY-LICENSES.html
       - name: Package
         shell: bash
         run: |
           mkdir -p dist
           cp "${{ matrix.binary }}" "dist/${{ matrix.artifact }}"
           cp -r setup/Filters dist/Filters
-          cp LICENSE dist/
+          cp LICENSE NOTICE THIRD-PARTY-LICENSES.html dist/
           cd dist
           if [ "${{ runner.os }}" = "Windows" ]; then
             7z a "../RenameIt-${{ matrix.name }}.zip" . > /dev/null

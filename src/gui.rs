@@ -247,7 +247,7 @@ impl App {
                 if ui.button("About...").clicked() {
                     self.dialog = Dialog::Message(
                         "About Rename-It!".into(),
-                        format!("Rename-It! {}\nRename thousands of files and folders at once, safely.\n\nGNU GPL v2.", env!("CARGO_PKG_VERSION")),
+                        format!("Rename-It! {}\nRename thousands of files and folders at once, safely.\n\nCopyright 2004-2016 Werner Beroux and contributors,\n2002 Markus Eriksson. Rust port 2026.\nLicensed under the Apache License 2.0.\nThird-party licenses: THIRD-PARTY-LICENSES.html", env!("CARGO_PKG_VERSION")),
                     );
                 }
             });

@@ -1,4 +1,7 @@
 //! Rename-It!: rename thousands of files and folders at once, safely.
+//!
+//! Rust port of the original C++ Rename-It! by Werner Beroux and Markus
+//! Eriksson. Licensed under the Apache License 2.0 (see LICENSE and NOTICE).
 
 pub mod cli;
 pub mod collect;

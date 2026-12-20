@@ -37,3 +37,4 @@ test/*/tmp/
 
 # Rust build output
 /target/
+THIRD-PARTY-LICENSES.html

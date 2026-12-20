@@ -37,6 +37,16 @@ series, case changes, renaming of any part of the path (moving files between
 folders, renaming folder trees), detection of conflicts and invalid names
 before renaming, cycles (`A->B, B->A`), and roll back if a renaming fails.
 
+License
+-------
+
+Apache License 2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE). The Rust
+version is a port of the original code by Werner Beroux and Markus Eriksson.
+The licenses of the Rust libraries used are generated with
+[cargo-about](https://github.com/EmbarkStudios/cargo-about)
+(`cargo about generate about.hbs -o THIRD-PARTY-LICENSES.html`) and shipped
+with the binaries.
+
 Development (original C++ version)
 ----------------------------------
 

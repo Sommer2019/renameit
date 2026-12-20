@@ -302,14 +302,16 @@ mod tests {
 
     #[test]
     fn filtered_parts() {
-        let i = PathInfo::new(&p(r"\x\y\name.ext"));
+        // An absolute path (on Windows a path without a drive has no root).
+        let root = if cfg!(windows) { "C:" } else { "" };
+        let i = PathInfo::new(&p(&format!(r"{root}\x\y\name.ext")));
         assert_eq!(FilteredPath::new(&i, part::FILE).filtered(), "name");
         assert_eq!(FilteredPath::new(&i, part::EXT).filtered(), ".ext");
         assert_eq!(FilteredPath::new(&i, part::FILE | part::EXT).filtered(), "name.ext");
         assert_eq!(FilteredPath::new(&i, part::DIRS | part::FILE | part::EXT).filtered(), p(r"x\y\name.ext"));
         let mut f = FilteredPath::new(&i, part::FILE);
         f.set_filtered("other".into());
-        assert_eq!(f.full_path(), p(r"\x\y\other.ext"));
+        assert_eq!(f.full_path(), p(&format!(r"{root}\x\y\other.ext")));
     }
 
     #[test]
