@@ -83,8 +83,20 @@ impl App {
                 self.files.add_file(&p);
             }
         }
+        // Only folders (ex: empty folders): show them.
+        if self.files.files.is_empty() && !self.files.dirs.is_empty() && !self.renames_dirs() {
+            self.set_renames_dirs(true);
+        }
         self.sync_checked();
         self.show_not_added(Vec::new());
+    }
+
+    /// Switch between renaming files and renaming folders.
+    fn set_renames_dirs(&mut self, dirs: bool) {
+        if dirs != self.renames_dirs() {
+            self.filters.rename_part = if dirs { part::LAST_DIR } else { part::FILE };
+            self.dirty = true;
+        }
     }
 
     fn clear_files(&mut self) {
@@ -158,7 +170,10 @@ impl App {
         let report = list.perform(&mut |_, _| {});
         self.dialog = match report.failure {
             None => {
-                self.clear_files();
+                // Keep the files in the list, with their new names.
+                let renames: Vec<(String, String)> = list.ops.iter().map(|o| (o.before.clone(), o.after.clone())).collect();
+                self.files.apply_renames(&renames);
+                self.dirty = true;
                 Dialog::Message("Rename-It!".into(), format!("Done: {} renamed.", list.len()))
             }
             Some((action, e)) => {
@@ -354,6 +369,15 @@ impl App {
     fn files_panel(&mut self, ui: &mut egui::Ui) {
         let (count, errors, warnings) = self.stats;
         ui.horizontal(|ui| {
+            let dirs = self.renames_dirs();
+            ui.label("Rename:");
+            if ui.selectable_label(!dirs, format!("Files ({})", self.files.files.len())).clicked() {
+                self.set_renames_dirs(false);
+            }
+            if ui.selectable_label(dirs, format!("Folders ({})", self.files.dirs.len())).clicked() {
+                self.set_renames_dirs(true);
+            }
+            ui.separator();
             if ui.button("Add files...").clicked()
                 && let Some(files) = rfd::FileDialog::new().pick_files() {
                     self.add_paths(files, false);
@@ -385,8 +409,13 @@ impl App {
         let dirs = self.renames_dirs();
         let total = if dirs { self.files.dirs.len() } else { self.files.files.len() };
         if total == 0 {
+            let hint = match (dirs, self.files.files.len(), self.files.dirs.len()) {
+                (false, 0, n) if n > 0 => format!("No file in the list, but {n} folder(s): choose \"Folders\" above to rename them."),
+                (true, n, 0) if n > 0 => format!("No folder in the list, but {n} file(s): choose \"Files\" above to rename them."),
+                _ => "Drop files or folders here, or use \"Add files...\".".to_string(),
+            };
             ui.centered_and_justified(|ui| {
-                ui.label(RichText::new("Drop files or folders here, or use \"Add files...\".").weak());
+                ui.label(RichText::new(hint).weak());
             });
             return;
         }
